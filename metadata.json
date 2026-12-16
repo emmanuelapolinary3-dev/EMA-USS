@@ -1,0 +1,8 @@
+{
+  "name": "Remix Ema USST",
+  "description": "Mfumo wa kupanga ratiba za mitihani ya O-Level (CSEE/FTNA) na A-Level (ACSEE) kiotomatiki kwa kufuata kanuni za NECTA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
