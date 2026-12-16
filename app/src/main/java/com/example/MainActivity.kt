@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.example.ui.EmaUsstApp
+import com.example.ui.AppNavigation
 import com.example.ui.theme.EmaUsstTheme
 
 class MainActivity : ComponentActivity() {
@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             EmaUsstTheme {
-                EmaUsstApp()
+                AppNavigation()
             }
         }
     }

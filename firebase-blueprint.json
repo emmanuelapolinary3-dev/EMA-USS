@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile metadata scoped strictly to the signed-in Google user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google account."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional email address from Google account."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "SavedTimetable": {
+      "title": "SavedTimetable",
+      "description": "A saved NECTA exam timetable (CSEE/FTNA/ACSEE) stored with native Maps and Lists.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Timetable title."
+        },
+        "examScopeName": {
+          "type": "string",
+          "enum": ["O_LEVEL_ONLY", "A_LEVEL_ONLY", "BOTH"],
+          "description": "Exam scope enum name."
+        },
+        "oLevelTypeCode": {
+          "type": "string",
+          "enum": ["CSEE", "FTNA"],
+          "description": "O-Level exam type code."
+        },
+        "startDateIso": {
+          "type": "string",
+          "description": "ISO start date string."
+        },
+        "endDateIso": {
+          "type": "string",
+          "description": "ISO end date string."
+        },
+        "workingDaysCount": {
+          "type": "integer",
+          "description": "Number of working days in the exam window."
+        },
+        "totalScheduledPapers": {
+          "type": "integer",
+          "description": "Total scheduled exam papers."
+        },
+        "compressedMode": {
+          "type": "boolean",
+          "description": "Whether compressed scheduling mode was used."
+        },
+        "clientCreatedAtMillis": {
+          "type": "integer",
+          "description": "Client generation timestamp in epoch milliseconds."
+        },
+        "payload": {
+          "type": "object",
+          "description": "Native Firestore Map containing days, skippedDays, warnings, unscheduledPapers, and totalSlotsCount."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when saved via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "examScopeName",
+        "oLevelTypeCode",
+        "startDateIso",
+        "endDateIso",
+        "workingDaysCount",
+        "totalScheduledPapers",
+        "compressedMode",
+        "clientCreatedAtMillis",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserConfig": {
+      "title": "UserConfig",
+      "description": "User configuration and active timetable state for NECTA profile or School Weekly Timetable.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "configType": {
+          "type": "string",
+          "enum": ["NECTA_PROFILE", "SCHOOL_TIMETABLE"],
+          "description": "Configuration domain type."
+        },
+        "inputData": {
+          "type": "object",
+          "description": "Native Firestore Map containing SchedulerInput or SchoolTimetableInput."
+        },
+        "generatedData": {
+          "type": "object",
+          "description": "Optional native Firestore Map containing GeneratedSchoolTimetable."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "configType", "inputData", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Per-user profile document storing signed-in Google account metadata."
+    },
+    "/users/{userId}/saved_timetables/{timetableId}": {
+      "schema": {
+        "$ref": "#/entities/SavedTimetable"
+      },
+      "description": "Saved NECTA exam timetables owned by the user."
+    },
+    "/users/{userId}/configs/{configId}": {
+      "schema": {
+        "$ref": "#/entities/UserConfig"
+      },
+      "description": "User school resource profiles (necta_profile) and weekly school timetable state (school_timetable)."
+    }
+  }
+}

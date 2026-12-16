@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 120 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSavedTimetable(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 150 &&
+             data.examScopeName is string &&
+             data.examScopeName in ['O_LEVEL_ONLY', 'A_LEVEL_ONLY', 'BOTH'] &&
+             data.oLevelTypeCode is string &&
+             data.oLevelTypeCode in ['CSEE', 'FTNA'] &&
+             data.startDateIso is string &&
+             data.startDateIso.size() >= 8 &&
+             data.startDateIso.size() <= 20 &&
+             data.endDateIso is string &&
+             data.endDateIso.size() >= 8 &&
+             data.endDateIso.size() <= 20 &&
+             data.workingDaysCount is int &&
+             data.workingDaysCount >= 0 &&
+             data.workingDaysCount <= 366 &&
+             data.totalScheduledPapers is int &&
+             data.totalScheduledPapers >= 0 &&
+             data.totalScheduledPapers <= 2000 &&
+             data.compressedMode is bool &&
+             data.clientCreatedAtMillis is int &&
+             data.clientCreatedAtMillis >= 0 &&
+             data.payload is map &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidUserConfig(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.configType is string &&
+             data.configType in ['NECTA_PROFILE', 'SCHOOL_TIMETABLE'] &&
+             data.inputData is map &&
+             (!('generatedData' in data) || data.generatedData is map) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /saved_timetables/{timetableId} {
+        allow get: if isOwner(userId) && isValidId(timetableId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(timetableId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId',
+                           'title',
+                           'examScopeName',
+                           'oLevelTypeCode',
+                           'startDateIso',
+                           'endDateIso',
+                           'workingDaysCount',
+                           'totalScheduledPapers',
+                           'compressedMode',
+                           'clientCreatedAtMillis',
+                           'payload',
+                           'createdAt',
+                           'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId',
+                           'title',
+                           'examScopeName',
+                           'oLevelTypeCode',
+                           'startDateIso',
+                           'endDateIso',
+                           'workingDaysCount',
+                           'totalScheduledPapers',
+                           'compressedMode',
+                           'clientCreatedAtMillis',
+                           'payload',
+                           'createdAt',
+                           'updatedAt'
+                         ]) &&
+                         isValidSavedTimetable(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(timetableId) &&
+                         isValidSavedTimetable(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title',
+                           'examScopeName',
+                           'oLevelTypeCode',
+                           'startDateIso',
+                           'endDateIso',
+                           'workingDaysCount',
+                           'totalScheduledPapers',
+                           'compressedMode',
+                           'payload',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(timetableId);
+      }
+
+      match /configs/{configId} {
+        allow get: if isOwner(userId) && isValidId(configId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         configId in ['necta_profile', 'school_timetable'] &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll([
+                           'userId',
+                           'configType',
+                           'inputData',
+                           'createdAt',
+                           'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId',
+                           'configType',
+                           'inputData',
+                           'generatedData',
+                           'createdAt',
+                           'updatedAt'
+                         ]) &&
+                         isValidUserConfig(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         configId in ['necta_profile', 'school_timetable'] &&
+                         isValidUserConfig(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().configType == existing().configType &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'inputData',
+                           'generatedData',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(configId);
+      }
+    }
+  }
+}

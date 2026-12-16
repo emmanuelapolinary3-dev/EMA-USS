@@ -1,13 +1,14 @@
 package com.example.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.AppDatabase
 import com.example.data.repository.SchedulerRepository
 import com.example.domain.engine.SwapValidationResult
 import com.example.domain.engine.TimetableExporter
 import com.example.domain.model.*
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -40,38 +41,58 @@ data class SchoolTimetableUiState(
     val statusMessage: String? = null
 )
 
-class SchoolTimetableViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val repository = SchedulerRepository(AppDatabase.getInstance(application).timetableDao())
+class SchoolTimetableViewModel(
+    private val repository: SchedulerRepository,
+    private val currentUserId: String
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SchoolTimetableUiState())
     val uiState: StateFlow<SchoolTimetableUiState> = _uiState.asStateFlow()
 
+    private var hasSeededInitialTimetable = false
+
     init {
-        viewModelScope.launch {
-            val (savedInput, savedGenerated) = repository.schoolTimetableState.first()
-            if (savedGenerated != null) {
+        repository.observeSchoolTimetableState(currentUserId)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing school timetable state", rootError)
                 _uiState.update {
-                    it.copy(
-                        input = savedInput,
-                        timetable = savedGenerated,
-                        selectedClassId = savedInput.classes.firstOrNull()?.id ?: "cls_1a",
-                        selectedTeacherId = savedInput.teachers.firstOrNull()?.id ?: "tch_juma",
-                        selectedRoomId = savedInput.rooms.firstOrNull()?.id ?: "lab_phy",
-                        timeOffTeacherId = savedInput.teachers.firstOrNull()?.id ?: "tch_juma"
-                    )
-                }
-            } else {
-                val initialGen = repository.generateSchoolTimetable(savedInput)
-                repository.saveSchoolTimetableState(savedInput, initialGen)
-                _uiState.update {
-                    it.copy(
-                        input = savedInput,
-                        timetable = initialGen
-                    )
+                    it.copy(statusMessage = "Imeshindwa kupakia ratiba ya shule: ${rootError.localizedMessage ?: "Hitilafu"}")
                 }
             }
-        }
+            .onEach { (savedInput, savedGenerated) ->
+                if (savedGenerated != null) {
+                    _uiState.update { current ->
+                        current.copy(
+                            input = savedInput,
+                            timetable = savedGenerated,
+                            selectedClassId = savedInput.classes.firstOrNull { it.id == current.selectedClassId }?.id
+                                ?: savedInput.classes.firstOrNull()?.id ?: "cls_1a",
+                            selectedTeacherId = savedInput.teachers.firstOrNull { it.id == current.selectedTeacherId }?.id
+                                ?: savedInput.teachers.firstOrNull()?.id ?: "tch_juma",
+                            selectedRoomId = savedInput.rooms.firstOrNull { it.id == current.selectedRoomId }?.id
+                                ?: savedInput.rooms.firstOrNull()?.id ?: "lab_phy",
+                            timeOffTeacherId = savedInput.teachers.firstOrNull { it.id == current.timeOffTeacherId }?.id
+                                ?: savedInput.teachers.firstOrNull()?.id ?: "tch_juma"
+                        )
+                    }
+                } else if (!hasSeededInitialTimetable) {
+                    hasSeededInitialTimetable = true
+                    val initialGen = repository.generateSchoolTimetable(savedInput)
+                    _uiState.update {
+                        it.copy(
+                            input = savedInput,
+                            timetable = initialGen
+                        )
+                    }
+                    repository.saveSchoolTimetableState(savedInput, initialGen)
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     fun selectSubTab(tab: SchoolSubTab) {
@@ -148,13 +169,17 @@ class SchoolTimetableViewModel(application: Application) : AndroidViewModel(appl
         _uiState.update { it.copy(isGenerating = true, movingCard = null) }
         viewModelScope.launch {
             val generated = repository.generateSchoolTimetable(currentInput)
-            repository.saveSchoolTimetableState(currentInput, generated)
+            val saveRes = repository.saveSchoolTimetableState(currentInput, generated)
             _uiState.update {
                 it.copy(
                     isGenerating = false,
                     timetable = generated,
                     subTab = SchoolSubTab.GRID,
-                    statusMessage = "Ratiba ya Shule imepangwa: vipindi ${generated.totalPlacedPeriods}/${generated.totalRequestedPeriods}."
+                    statusMessage = if (saveRes.isSuccess) {
+                        "Ratiba ya Shule imepangwa: vipindi ${generated.totalPlacedPeriods}/${generated.totalRequestedPeriods}."
+                    } else {
+                        "Ratiba imepangwa lakini imeshindwa kuhifadhi wingu."
+                    }
                 )
             }
         }
@@ -205,19 +230,19 @@ class SchoolTimetableViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun updateSubjectColor(subjectId: String, colorArgb: Long) {
-        updateInput { input ->
-            val updatedSubjects = input.subjects.map {
-                if (it.id == subjectId) it.copy(colorArgb = colorArgb) else it
-            }
-            input.copy(subjects = updatedSubjects)
+        val updatedSubjects = _uiState.value.input.subjects.map {
+            if (it.id == subjectId) it.copy(colorArgb = colorArgb) else it
         }
-        // Reflect color update immediately on active timetable cards too
+        val updatedTt = _uiState.value.timetable?.let { cur ->
+            cur.copy(cards = cur.cards.map { c -> if (c.subjectId == subjectId) c.copy(colorArgb = colorArgb) else c })
+        }
         _uiState.update { st ->
-            val tt = st.timetable?.let { cur ->
-                cur.copy(cards = cur.cards.map { c -> if (c.subjectId == subjectId) c.copy(colorArgb = colorArgb) else c })
-            }
-            st.copy(timetable = tt)
+            st.copy(
+                input = st.input.copy(subjects = updatedSubjects),
+                timetable = updatedTt
+            )
         }
+        persistCurrent()
     }
 
     fun addOrUpdateLesson(
@@ -349,7 +374,15 @@ class SchoolTimetableViewModel(application: Application) : AndroidViewModel(appl
     private fun persistCurrent() {
         val st = _uiState.value
         viewModelScope.launch {
-            repository.saveSchoolTimetableState(st.input, st.timetable)
+            repository.saveSchoolTimetableState(st.input, st.timetable).onFailure { e ->
+                _uiState.update {
+                    it.copy(statusMessage = "Imeshindwa kusawazisha ratiba ya shule: ${e.localizedMessage ?: "Hitilafu"}")
+                }
+            }
         }
+    }
+
+    private companion object {
+        const val TAG = "SchoolTimetableVM"
     }
 }

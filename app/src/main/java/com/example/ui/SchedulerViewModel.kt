@@ -1,12 +1,13 @@
 package com.example.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.AppDatabase
 import com.example.data.repository.SchedulerRepository
 import com.example.domain.engine.TimetableExporter
 import com.example.domain.model.*
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -75,28 +76,48 @@ data class SchedulerUiState(
         }
 }
 
-class SchedulerViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val repository: SchedulerRepository
+class SchedulerViewModel(
+    private val repository: SchedulerRepository,
+    private val currentUserId: String
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SchedulerUiState())
     val uiState: StateFlow<SchedulerUiState> = _uiState.asStateFlow()
 
     init {
-        val db = AppDatabase.getInstance(application)
-        repository = SchedulerRepository(db.timetableDao())
-
-        viewModelScope.launch {
-            repository.schoolConfig.first().let { savedConfig ->
+        repository.observeSchoolConfig(currentUserId)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing school config", rootError)
+                _uiState.update {
+                    it.copy(statusMessage = "Imeshindwa kupakia mipangilio ya wingu: ${rootError.localizedMessage ?: "Hitilafu"}")
+                }
+            }
+            .onEach { savedConfig ->
                 _uiState.update { it.copy(input = savedConfig) }
             }
-        }
+            .launchIn(viewModelScope)
 
-        viewModelScope.launch {
-            repository.savedTimetables.collect { list ->
+        repository.observeSavedTimetables(currentUserId)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error observing saved timetables", rootError)
+                _uiState.update {
+                    it.copy(statusMessage = "Imeshindwa kusawazisha Maktaba: ${rootError.localizedMessage ?: "Hitilafu"}")
+                }
+            }
+            .onEach { list ->
                 _uiState.update { it.copy(savedTimetables = list) }
             }
-        }
+            .launchIn(viewModelScope)
     }
 
     fun selectTab(tab: AppTab) {
@@ -274,8 +295,15 @@ class SchedulerViewModel(application: Application) : AndroidViewModel(applicatio
     fun saveCurrentTimetable() {
         val tt = _uiState.value.currentTimetable ?: return
         viewModelScope.launch {
-            repository.saveTimetable(tt)
-            _uiState.update { it.copy(statusMessage = "Ratiba '${tt.title}' imehifadhiwa kwenye Maktaba.") }
+            val result = repository.saveTimetable(tt)
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusMessage = "Ratiba '${tt.title}' imehifadhiwa kwenye Maktaba (Wingu).") }
+                },
+                onFailure = { e ->
+                    _uiState.update { it.copy(statusMessage = "Imeshindwa kuhifadhi ratiba: ${e.localizedMessage ?: "Hitilafu"}") }
+                }
+            )
         }
     }
 
@@ -292,8 +320,15 @@ class SchedulerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteSavedTimetable(id: String) {
         viewModelScope.launch {
-            repository.deleteTimetable(id)
-            _uiState.update { it.copy(statusMessage = "Ratiba imefutwa kwenye Maktaba.") }
+            val result = repository.deleteTimetable(id)
+            result.fold(
+                onSuccess = {
+                    _uiState.update { it.copy(statusMessage = "Ratiba imefutwa kwenye Maktaba.") }
+                },
+                onFailure = { e ->
+                    _uiState.update { it.copy(statusMessage = "Imeshindwa kufuta ratiba: ${e.localizedMessage ?: "Hitilafu"}") }
+                }
+            )
         }
     }
 
@@ -321,7 +356,15 @@ class SchedulerViewModel(application: Application) : AndroidViewModel(applicatio
         val updated = transform(_uiState.value.input)
         _uiState.update { it.copy(input = updated) }
         viewModelScope.launch {
-            repository.saveSchoolConfig(updated)
+            repository.saveSchoolConfig(updated).onFailure { e ->
+                _uiState.update {
+                    it.copy(statusMessage = "Imeshindwa kuhifadhi mipangilio: ${e.localizedMessage ?: "Hitilafu"}")
+                }
+            }
         }
+    }
+
+    private companion object {
+        const val TAG = "SchedulerVM"
     }
 }
